@@ -378,6 +378,50 @@
     transform: translateX(-50%) translateY(0);
   }
 
+  /* Hidden keepsake note — completely invisible until discovered */
+  .secret-note {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 84px;
+    margin-inline: auto;
+    width: fit-content;
+    z-index: 15;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 22px;
+    font-family: Georgia, "Times New Roman", serif;
+    font-style: italic;
+    font-size: clamp(1.05rem, 2.6vw, 1.35rem);
+    letter-spacing: 0.08em;
+    color: rgba(255, 236, 243, 0.96);
+    text-shadow: 0 0 18px rgba(246, 143, 176, 0.65), 0 2px 14px rgba(0, 0, 0, 0.85);
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(8px);
+    transition: opacity 1.1s ease, filter 1.1s ease, transform 1.1s ease;
+  }
+  .secret-note::before,
+  .secret-note::after {
+    content: "";
+    width: 28px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 206, 224, 0.7), transparent);
+  }
+  .secret-note.revealed {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .secret-note {
+      filter: none;
+      transform: none;
+      transition: opacity 0.4s ease;
+    }
+  }
+
   @media (max-width: 600px) {
     .hint-bar { display: none; }
     .btn .btn-label-sm { display: none; }
@@ -395,7 +439,7 @@
 <canvas id="gl" aria-label="Interactive 3D point-lines Kalanchoe blossfeldiana bouquet"></canvas>
 
 <header class="title-card">
-  <h1>Kalanchoe blossfeldiana</h1>
+  <h1 id="title-heading" style="pointer-events:auto;">Kalanchoe blossfeldiana</h1>
   <p id="subtitle">Blush Pink Bouquet · Point-Lines</p>
 </header>
 
@@ -490,6 +534,7 @@
   </div>
 </aside>
 
+<div class="secret-note" id="secret-note" aria-hidden="true">For Ellie</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script type="module">
@@ -1417,6 +1462,7 @@ document.getElementById('btn-bloom-anim').addEventListener('click', () => {
   state.bloom = 0;
   state.bloomAnim = true;
   state.bloomAnimT = 0;
+  secretState.bloomTriggered = false;
   sliderBloom.value = 0;
   valBloom.textContent = '0%';
 });
@@ -1491,6 +1537,52 @@ function toggleZen() {
 document.getElementById('btn-zen').addEventListener('click', toggleZen);
 document.getElementById('btn-zen-restore').addEventListener('click', toggleZen);
 
+// Hidden keepsake note ("For Ellie")
+const secretNoteEl = document.getElementById('secret-note');
+const secretState = { pinned: false, timer: null, backView: false, bloomTriggered: false };
+function syncSecretNote() {
+  const show = secretState.pinned || secretState.backView;
+  secretNoteEl.classList.toggle('revealed', show);
+  secretNoteEl.setAttribute('aria-hidden', String(!show));
+}
+function revealSecretTemporarily(ms = 7500) {
+  secretState.pinned = true;
+  syncSecretNote();
+  clearTimeout(secretState.timer);
+  secretState.timer = setTimeout(() => {
+    secretState.pinned = false;
+    syncSecretNote();
+  }, ms);
+}
+document.getElementById('title-heading').addEventListener('click', () => {
+  if (secretState.pinned) {
+    secretState.pinned = false;
+    clearTimeout(secretState.timer);
+    syncSecretNote();
+  } else {
+    revealSecretTemporarily(8500);
+  }
+});
+
+// Triple-tap / triple-click on canvas (without dragging) reveals "For Ellie"
+let tapCount = 0, lastTapTime = 0, downPos = null;
+cv.addEventListener('pointerdown', (e) => {
+  downPos = { x: e.clientX, y: e.clientY };
+});
+cv.addEventListener('pointerup', (e) => {
+  if (!downPos) return;
+  const moved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+  if (moved < 10) {
+    const now = performance.now();
+    tapCount = (now - lastTapTime < 550) ? tapCount + 1 : 1;
+    lastTapTime = now;
+    if (tapCount >= 3) {
+      tapCount = 0;
+      revealSecretTemporarily(8500);
+    }
+  }
+});
+
 addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea')) return;
   if (e.key === ' ') {
@@ -1501,6 +1593,14 @@ addEventListener('keydown', (e) => {
     toggleZen();
   } else if (e.key === 'r' || e.key === 'R') {
     resetView();
+  } else if (e.key === 'e' || e.key === 'E') {
+    if (secretState.pinned) {
+      secretState.pinned = false;
+      clearTimeout(secretState.timer);
+      syncSecretNote();
+    } else {
+      revealSecretTemporarily(8500);
+    }
   }
 });
 
@@ -1518,6 +1618,10 @@ function frameLoop(now) {
       const pct = Math.round(eased * 100);
       sliderBloom.value = pct;
       valBloom.textContent = `${pct}%`;
+      if (state.bloomAnimT >= 0.85 && !secretState.bloomTriggered) {
+        secretState.bloomTriggered = true;
+        revealSecretTemporarily(8500);
+      }
       if (state.bloomAnimT >= 1) state.bloomAnim = false;
     }
   }
@@ -1532,6 +1636,11 @@ function frameLoop(now) {
   const ay = cam.rotY + Math.sin(t * 0.22) * 0.08 * swayMul + cam.px * 0.14;
   const ax = cam.rotX + Math.sin(t * 0.16 + 1.1) * 0.035 * swayMul + cam.py * 0.08;
   const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  const lookingAtBack = cy < -0.52;
+  if (lookingAtBack !== secretState.backView) {
+    secretState.backView = lookingAtBack;
+    syncSecretNote();
+  }
   const R = [cy, sx * sy, -cx * sy, 0, cx, sx, sy, -sx * cy, cx * cy];
 
   const asp = cv.width / cv.height;
